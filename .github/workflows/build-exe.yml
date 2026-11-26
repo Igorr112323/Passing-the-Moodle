@@ -6,7 +6,7 @@ on:
     branches: [arena/e52ef3f3-passing-the-moodle]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -29,3 +29,15 @@ jobs:
         with:
           name: QuizBot
           path: bot/dist/QuizBot.exe
+
+      - name: Publish to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view bot-v1 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create bot-v1 bot/dist/QuizBot.exe --target ${{ github.sha }} --title "QuizBot (без ИИ, файл с ответами)" --notes "Версия бота без нейросети: ответы берутся из загружаемого файла (вопрос + варианты + ANSWER: буква). Пароль на курс вырезан. Windows SmartScreen может ругаться на неподписанный exe — Подробнее -> Всё равно запустить."
+          } else {
+            gh release upload bot-v1 bot/dist/QuizBot.exe --clobber
+          }
