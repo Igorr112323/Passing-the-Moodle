@@ -77,6 +77,7 @@ def post(url, data):
 # ---------------------------------------------------------------- Moodle
 
 def login(log=print):
+    s.cookies.clear()  # КАЖДЫЙ аккаунт — свежая сессия, иначе все попытки уйдут под первым логином
     r = get(BASE + "/login/index.php")
     m = re.search(r'name="logintoken" value="([^"]+)"', r.text)
     r = post(BASE + "/login/index.php",
@@ -160,7 +161,8 @@ _FOLD = str.maketrans({"a": "а", "b": "в", "c": "с", "d": "д", "e": "е", "�
 def norm(text):
     text = text.replace("\u00ad", "").replace("\u200b", "")  # мягкий перенос, zero-width
     text = text.lower().translate(_FOLD)
-    text = re.sub(r"""[«»\"'.,:;()\[\]\-—…]""", " ", text)
+    text = re.sub(r"""[«»\"'.,:;()\[\]\-—…•·∙*]""", " ", text)  # и буллиты тоже
+    text = re.sub(r"(?<=\d)\s+(?=\S)|(?<=\S)\s+(?=\d)", "", text)  # «3 D-модели» == «3D-модели»
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -372,34 +374,54 @@ def _find_opt(opts, text, fallback=None):
         if n2 and (nt in n2 or n2 in nt):
             return i
     best, br = None, 0.0
+    second = 0.0
     for i, (_, t) in enumerate(opts):
         r = difflib.SequenceMatcher(None, nt, norm(t)).ratio()
         if r > br:
-            br, best = r, i
+            second, br, best = br, r, i
+        elif r > second:
+            second = r
     if br >= 0.75:
+        if br - second < 0.03 and fallback is not None:
+            return fallback  # два почти одинаковых варианта — верим позиции буквы
         return best
     return fallback
 
 
-def find_entry(qtext, entries):
-    """Лучшая запись файла для текста вопроса: (запись, похожесть)."""
+def find_entry(qtext, qopts, entries):
+    """Лучшая запись файла: (запись, оценка). Учитывает и вопрос, и тексты вариантов —
+    это различает почти одинаковые вопросы с разными ответами."""
     key = norm(qtext)
     if not key or not entries:
         return None, 0.0
-    best, br = None, 0.0
+    best, bs = None, 0.0
     for e in entries:
         k = e.get("norm") or norm(e["text"])
         if k == key:
             return e, 1.0
-        r = difflib.SequenceMatcher(None, key, k).ratio()
-        if r > br:
-            br, best = r, e
-    return (best, br) if br >= 0.80 else (None, br)
+        qr = difflib.SequenceMatcher(None, key, k).ratio()
+        if qr < 0.55:
+            continue
+        oscore = 0.5
+        if qopts and e["opts"]:
+            etexts = [norm(t) for t in e["opts"].values()]
+            hit = 0
+            for _, t in qopts:
+                nt = norm(t)
+                if not nt:
+                    continue
+                if any(nt == x or (x and (nt in x or x in nt)) for x in etexts):
+                    hit += 1
+            oscore = hit / len(qopts)
+        score = max(0.45 * qr + 0.55 * oscore, qr if qr >= 0.92 else 0.0)
+        if score > bs:
+            bs, best = score, e
+    return (best, bs) if bs >= 0.75 else (None, bs)
 
 
 def match_answer(q, entries):
     """Решение для вопроса страницы теста из файла с ответами (или None)."""
-    e, _r = find_entry(q["text"], entries)
+    e, _r = find_entry(q["text"], q.get("opts"), entries)
     if not e:
         return None
     letters = e["answers"]
