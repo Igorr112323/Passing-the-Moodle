@@ -472,8 +472,9 @@ class QuizApp:
                                              "вопросы не найдены в файле"), "bad")))
                 elif res.get("ok") and pct is not None and pct == 0:
                     bad_count += 1
-                    self.q.put(("row", (iid, (login, password, grade,
-                                             "0% — ответы не засчитаны"), "bad")))
+                    reason = (f"0% — ответы не засчитаны "
+                              f"(найдено {res.get('matched', 0)} из {len(report)})")
+                    self.q.put(("row", (iid, (login, password, grade, reason), "bad")))
                 else:
                     bad_count += 1
                     reason = next((l for l in logs if "Ошиб" in l or "Не удалось" in l),

@@ -151,9 +151,16 @@ def clean(html):
     return unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))).strip()
 
 
+# латиница -> кириллица для похожих букв (3D vs 3Д, «мoдели» с латинской o и т. п.)
+_FOLD = str.maketrans({"a": "а", "b": "в", "c": "с", "d": "д", "e": "е", "ё": "е",
+                       "k": "к", "m": "м", "o": "о", "p": "р", "t": "т",
+                       "x": "х", "y": "у"})
+
+
 def norm(text):
     text = text.replace("\u00ad", "").replace("\u200b", "")  # мягкий перенос, zero-width
-    text = re.sub(r"""[«»\"'.,:;()\[\]\-—…]""", " ", text.lower())
+    text = text.lower().translate(_FOLD)
+    text = re.sub(r"""[«»\"'.,:;()\[\]\-—…]""", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -224,8 +231,8 @@ def form_state(html):
     fm = re.search(r'<form[^>]*processattempt[^>]*>(.*?)</form>', html, re.S)
     body = fm.group(1) if fm else html
     hidden = {}
-    seq = None
-    flag = None
+    seqs = []
+    flags = []
     submits = []
     for m in re.finditer(r'<input[^>]*name="([^"]+)"[^>]*>', body):
         tag = m.group(0)
@@ -235,27 +242,28 @@ def form_state(html):
         typ = typ.group(1) if typ else "text"
         v = val.group(1) if val else ""
         if re.match(r"^q\d+:\d+_:sequencecheck$", name):
-            seq = (name, v)
+            seqs.append((name, v))          # по одному на КАЖДЫЙ вопрос страницы
         elif re.match(r"^q\d+:\d+_:flagged$", name) and typ == "hidden":
-            flag = (name, v)
+            flags.append((name, v))
         elif typ == "hidden":
             hidden[name] = v
         elif typ == "submit":
             lbl = re.search(r'value="([^"]*)"', tag)
             submits.append((name, lbl.group(1) if lbl else ""))
-    return hidden, seq, flag, submits
+    return hidden, seqs, flags, submits
 
 
-def build_data(hidden, seq, flag, q, sel):
+def build_data(hidden, seqs, flags, pairs):
+    """pairs — список (вопрос, решение) для ВСЕХ вопросов страницы."""
     data = [("attempt", hidden.get("attempt", "")), ("thispage", hidden.get("thispage", "")),
             ("nextpage", hidden.get("nextpage", "")), ("timeup", hidden.get("timeup", "0")),
             ("sesskey", hidden.get("sesskey", "")), ("mdlscrollto", ""),
             ("slots", hidden.get("slots", ""))]
-    if seq:
-        data.append(seq)
-    if flag:
-        data.append(flag)
-    if q and sel is not None:
+    data.extend(seqs)
+    data.extend(flags)
+    for q, sel in pairs:
+        if not q or sel is None:
+            continue
         for c in q["controls"]:
             if c["kind"] == "radio":
                 if int(c["value"]) in sel["indexes"]:
@@ -399,7 +407,10 @@ def match_answer(q, entries):
 
     if q["type"] in ("single", "multi"):
         idxs = []
-        for l, t in zip(letters, texts):
+        for l in letters:
+            t = e["opts"].get(l)
+            if not t:
+                continue
             i = _find_opt(q["opts"], t,
                           fallback=(ord(l) - 65) if (ord(l) - 65) < len(q["opts"]) else None)
             if i is not None and i not in idxs:
@@ -434,12 +445,12 @@ def walk_attempt(att, sesskey, cb):
     report = []
     while page < 60:
         html = get(f"{BASE}/mod/quiz/attempt.php?attempt={att}&cmid={QUIZ_ID}&page={page}").text
-        hidden, seq, flag, submits = form_state(html)
+        hidden, seqs, flags, submits = form_state(html)
         qs = parse_page(html)
-        q = qs[0] if qs else None
-        sel = cb(q) if q else None
-        report.append((q["num"] if q else "?", bool(sel), q["text"] if q else "?", sel))
-        data = build_data(hidden, seq, flag, q, sel)
+        pairs = [(q, cb(q)) for q in qs]          # отвечаем на ВСЕ вопросы страницы
+        for q, sel in pairs:
+            report.append((q["num"], bool(sel), q["text"], sel))
+        data = build_data(hidden, seqs, flags, pairs)
         if any(n == "finishattempt" for n, _ in submits):
             data.append(("finishattempt", "1"))
         elif any(n == "next" for n, _ in submits):
