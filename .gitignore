@@ -1,0 +1,4 @@
+_analysis/
+__pycache__/
+*.pyc
+settings.json

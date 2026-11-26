@@ -1,0 +1,31 @@
+name: Build QuizBot exe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [arena/e52ef3f3-passing-the-moodle]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install requests pyinstaller
+
+      - name: Build exe
+        working-directory: bot
+        run: pyinstaller --onefile --noconsole --name QuizBot quiz_app.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuizBot
+          path: bot/dist/QuizBot.exe
